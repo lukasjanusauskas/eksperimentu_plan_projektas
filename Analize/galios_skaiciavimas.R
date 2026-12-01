@@ -15,4 +15,4 @@ s_hat    <- sigma(fit)
 ci_sigma <- s_hat * sqrt(df_resid / stats::qchisq(
   c(1 - alpha / 2, alpha / 2), df = df_resid))
 
-((8*ci_sigma[1]) / 0.25)^2
+((8*ci_sigma[2]) / 0.25)^2
