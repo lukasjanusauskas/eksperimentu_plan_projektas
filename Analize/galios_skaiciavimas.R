@@ -4,7 +4,7 @@ library(tidyr)
 # Efekto dydžio skaičiavimas
 pilot <- read.csv("Pilotas/pilot_qwen3_4b_scored.csv")
 
-fit <- lm(field_f1 ~ few_shot + quantization + thinking + temperature,
+fit <- lm(field_f1 ~ few_shot + quantization + thinking + temperature + prompt_language + role_header,
           data = pilot)
 
 alpha <- 0.05
@@ -15,4 +15,7 @@ s_hat    <- sigma(fit)
 ci_sigma <- s_hat * sqrt(df_resid / stats::qchisq(
   c(1 - alpha / 2, alpha / 2), df = df_resid))
 
-((8*ci_sigma[2]) / 0.25)^2
+delta <- 0.03
+
+((8*ci_sigma[2]) / delta)^2 / 2^6
+ 
