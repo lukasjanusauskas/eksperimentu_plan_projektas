@@ -1,0 +1,63 @@
+```{r}
+library(car)
+library(nortest)
+library(lmtest)
+```
+
+```{r}
+d <- read.csv("../Generavimas/results_scored.csv")
+set.seed(2026)
+ids <- sample(unique(d$article_id), 236)
+d <- subset(d, article_id %in% ids)
+d$article_id <- factor(d$article_id)
+length(unique(d$article_id))
+nrow(d)
+```
+
+```{r}
+f <- c("few_shot", "quantization", "thinking", "temperature", "prompt_language", "role_header")
+d[f] <- lapply(d[f], factor)
+```
+
+```{r}
+mod <- lm(field_f1 ~ article_id + few_shot + quantization + thinking + temperature + prompt_language + role_header, data = d)
+anova(mod)
+```
+
+```{r}
+cbind(efektas = coef(mod), confint(mod))[-(1:236), ]
+```
+
+```{r}
+r <- residuals(mod)
+plot(fitted(mod), r, xlab = "Fitted", ylab = "Residuals")
+abline(h = 0, lty = 2)
+```
+
+```{r}
+qqnorm(r)
+qqline(r)
+```
+
+```{r}
+hist(r, breaks = 50)
+```
+
+```{r}
+ad.test(r)
+```
+
+```{r}
+leveneTest(r ~ d$article_id)
+sapply(f, function(x) leveneTest(r ~ d[[x]])[1, "Pr(>F)"])
+```
+
+```{r}
+plot(d$global_run_order, r, xlab = "Run order", ylab = "Residuals")
+abline(h = 0, lty = 2)
+dwtest(mod, order.by = d$global_run_order)
+```
+
+```{r}
+Anova(mod, white.adjust = TRUE)
+```
