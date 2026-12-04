@@ -1,63 +1,199 @@
 ```{r}
 library(car)
-library(nortest)
+library(sandwich)
 library(lmtest)
 ```
 
 ```{r}
-d <- read.csv("../Generavimas/results_scored.csv")
+kelias <- if (dir.exists("Generavimas")) "." else ".."
+visi_duomenys <- read.csv(file.path(kelias, "Generavimas/results_scored.csv"))
+pilotas <- read.csv(file.path(kelias, "Pilotas/pilot_qwen3_4b_scored.csv"))
+be_piloto <- subset(visi_duomenys, !(article_id %in% unique(pilotas$article_id)))
+
 set.seed(2026)
-ids <- sample(unique(d$article_id), 236)
-d <- subset(d, article_id %in% ids)
-d$article_id <- factor(d$article_id)
-length(unique(d$article_id))
-nrow(d)
+straipsniai <- unique(be_piloto[, c("article_id", "article_group")])
+locus_id <- sort(straipsniai$article_id[straipsniai$article_group == "locus"])
+kiti_id <- sort(straipsniai$article_id[straipsniai$article_group != "locus"])
+atrinkti_id <- c(sample(locus_id, 180), kiti_id)
+
+originalus <- subset(be_piloto, article_id %in% atrinkti_id)
+originalus$article_id <- factor(originalus$article_id)
+nlevels(originalus$article_id)
+table(straipsniai$article_group[straipsniai$article_id %in% atrinkti_id])
 ```
 
 ```{r}
-f <- c("few_shot", "quantization", "thinking", "temperature", "prompt_language", "role_header")
-d[f] <- lapply(d[f], factor)
+veiksniai <- c("few_shot", "quantization", "thinking", "temperature", "prompt_language", "role_header")
+
+duomenys <- originalus
+duomenys$few_shot <- ifelse(duomenys$few_shot == 3, 1, -1)
+duomenys$quantization <- ifelse(duomenys$quantization == "Q8_0", 1, -1)
+duomenys$thinking <- ifelse(duomenys$thinking == "ON", 1, -1)
+duomenys$temperature <- ifelse(duomenys$temperature == 0.6, 1, -1)
+duomenys$prompt_language <- ifelse(duomenys$prompt_language == "LT", 1, -1)
+duomenys$role_header <- ifelse(duomenys$role_header == "Yes", 1, -1)
 ```
 
 ```{r}
-mod <- lm(field_f1 ~ article_id + few_shot + quantization + thinking + temperature + prompt_language + role_header, data = d)
-anova(mod)
+modelis_f1 <- lm(
+  field_f1 ~ article_id +
+    (few_shot + quantization + thinking + temperature + prompt_language + role_header)^2,
+  data = duomenys
+)
+liekanos <- residuals(modelis_f1)
 ```
 
 ```{r}
-cbind(efektas = coef(mod), confint(mod))[-(1:236), ]
-```
-
-```{r}
-r <- residuals(mod)
-plot(fitted(mod), r, xlab = "Fitted", ylab = "Residuals")
+plot(fitted(modelis_f1), liekanos)
 abline(h = 0, lty = 2)
 ```
 
 ```{r}
-qqnorm(r)
-qqline(r)
+qqnorm(liekanos)
+qqline(liekanos)
 ```
 
 ```{r}
-hist(r, breaks = 50)
+levene_lentele <- data.frame()
+for (kintamasis in c(veiksniai, "article_id")) {
+  levene_testas <- leveneTest(liekanos ~ factor(duomenys[[kintamasis]]))
+  levene_lentele <- rbind(levene_lentele, data.frame(
+    kintamasis = kintamasis,
+    F_stat = round(levene_testas[1, "F value"], 2),
+    p = signif(levene_testas[1, "Pr(>F)"], 3)
+  ))
+}
+levene_lentele$prielaida <- ifelse(levene_lentele$p < 0.05, "Pažeista", "Tenkinama")
+print(levene_lentele, row.names = FALSE)
 ```
 
 ```{r}
-ad.test(r)
+dwtest(modelis_f1, order.by = duomenys$global_run_order)
 ```
 
 ```{r}
-leveneTest(r ~ d$article_id)
-sapply(f, function(x) leveneTest(r ~ d[[x]])[1, "Pr(>F)"])
+straipsnio_think <- merge(
+  aggregate(field_f1 ~ article_id + article_group, data = subset(originalus, thinking == "ON"), mean),
+  aggregate(field_f1 ~ article_id, data = subset(originalus, thinking == "OFF"), mean),
+  by = "article_id", suffixes = c("_ON", "_OFF")
+)
+straipsnio_think$skirtumas <- straipsnio_think$field_f1_ON - straipsnio_think$field_f1_OFF
+
+think_lentele <- data.frame(
+  grupe = sort(unique(straipsnio_think$article_group)),
+  n = as.vector(table(straipsnio_think$article_group)),
+  vid = round(tapply(straipsnio_think$skirtumas, straipsnio_think$article_group, mean), 4),
+  sd = round(tapply(straipsnio_think$skirtumas, straipsnio_think$article_group, sd), 4)
+)
+print(think_lentele, row.names = FALSE)
 ```
 
 ```{r}
-plot(d$global_run_order, r, xlab = "Run order", ylab = "Residuals")
-abline(h = 0, lty = 2)
-dwtest(mod, order.by = d$global_run_order)
+klasterine_vcov <- vcovCL(modelis_f1, cluster = ~article_id, type = "HC1")
+laisves_laipsniai <- nlevels(duomenys$article_id) - 1
+koef_testas <- coeftest(modelis_f1, vcov = klasterine_vcov, df = laisves_laipsniai)
+t_kritinis <- qt(0.975, df = laisves_laipsniai)
+
+eiluciu_pavadinimai <- rownames(koef_testas)
+veiksniu_eilutes <- !(eiluciu_pavadinimai == "(Intercept)" | startsWith(eiluciu_pavadinimai, "article_id"))
+
+efektas_E <- 2 * koef_testas[veiksniu_eilutes, "Estimate"]
+se_cl <- 2 * koef_testas[veiksniu_eilutes, "Std. Error"]
+
+efektai_f1 <- data.frame(
+  veiksnys = eiluciu_pavadinimai[veiksniu_eilutes],
+  efektas_f1 = round(efektas_E, 4),
+  E_95PI = sprintf("[%.4f; %.4f]", efektas_E - t_kritinis * se_cl, efektas_E + t_kritinis * se_cl),
+  p_reiksme = koef_testas[veiksniu_eilutes, "Pr(>|t|)"],
+  row.names = NULL
+)
+yra_saveika <- grepl(":", efektai_f1$veiksnys, fixed = TRUE)
 ```
 
 ```{r}
-Anova(mod, white.adjust = TRUE)
+pagrindiniai_efektai <- efektai_f1[!yra_saveika, ]
+pagrindiniai_efektai$p_holm <- signif(p.adjust(pagrindiniai_efektai$p_reiksme, method = "holm"), 3)
+pagrindiniai_efektai$p_reiksme <- signif(pagrindiniai_efektai$p_reiksme, 3)
+print(pagrindiniai_efektai, row.names = FALSE)
+```
+
+```{r}
+saveikos <- efektai_f1[yra_saveika, ]
+saveikos$p_holm <- p.adjust(saveikos$p_reiksme, method = "holm")
+saveikos <- saveikos[order(saveikos$p_holm, saveikos$p_reiksme), ]
+saveikos$p_reiksme <- signif(saveikos$p_reiksme, 3)
+saveikos$p_holm <- signif(saveikos$p_holm, 3)
+print(saveikos, row.names = FALSE)
+```
+
+```{r}
+modelis_laikas <- lm(
+  log(latency_ms) ~ article_id +
+    (few_shot + quantization + thinking + temperature + prompt_language + role_header)^2,
+  data = duomenys
+)
+klasterine_vcov_laikas <- vcovCL(modelis_laikas, cluster = ~article_id, type = "HC1")
+koef_testas_laikas <- coeftest(modelis_laikas, vcov = klasterine_vcov_laikas, df = laisves_laipsniai)
+
+efektas_log <- 2 * koef_testas_laikas[veiksniai, "Estimate"]
+se_log <- 2 * koef_testas_laikas[veiksniai, "Std. Error"]
+
+efektai_laikas <- data.frame(
+  veiksnys = veiksniai,
+  kartai = round(exp(efektas_log), 4),
+  kartai_95PI = sprintf("[%.4f; %.4f]", exp(efektas_log - t_kritinis * se_log), exp(efektas_log + t_kritinis * se_log)),
+  p_reiksme = signif(koef_testas_laikas[veiksniai, "Pr(>|t|)"], 3),
+  row.names = NULL
+)
+print(efektai_laikas, row.names = FALSE)
+```
+
+```{r}
+konfiguracijos <- data.frame()
+for (salyga in sort(unique(originalus$condition_id))) {
+  poaibis <- subset(originalus, condition_id == salyga)
+  n <- nrow(poaibis)
+  f1_testas <- t.test(poaibis$field_f1)
+  trukme_s <- sort(poaibis$latency_ms / 1000)
+  k_apat <- qbinom(0.025, size = n, prob = 0.5)
+  k_virs <- qbinom(0.975, size = n, prob = 0.5) + 1
+  konfiguracijos <- rbind(konfiguracijos, data.frame(
+    condition_id = salyga,
+    poaibis[1, veiksniai],
+    field_f1 = round(mean(poaibis$field_f1), 4),
+    f1_95PI = sprintf("[%.4f; %.4f]", f1_testas$conf.int[1], f1_testas$conf.int[2]),
+    lat_med_s = round(median(trukme_s), 2),
+    lat_95PI = sprintf("[%.2f; %.2f]", trukme_s[k_apat], trukme_s[k_virs]),
+    row.names = NULL
+  ))
+}
+
+top5_visos <- head(konfiguracijos[order(-konfiguracijos$field_f1), ], 5)
+be_thinking <- subset(konfiguracijos, thinking == "OFF")
+top5_greitos <- head(be_thinking[order(-be_thinking$field_f1), ], 5)
+print(top5_visos, row.names = FALSE)
+print(top5_greitos, row.names = FALSE)
+```
+
+```{r}
+f1_matrica <- xtabs(field_f1 ~ article_id + condition_id, data = originalus)
+lat_matrica <- xtabs(latency_ms / 1000 ~ article_id + condition_id, data = originalus)
+geriausia <- top5_visos$condition_id[1]
+lyginamos <- c(top5_visos$condition_id[-1], top5_greitos$condition_id[1])
+
+poriniai <- data.frame()
+for (salyga in lyginamos) {
+  porinis <- t.test(f1_matrica[, geriausia], f1_matrica[, salyga], paired = TRUE)
+  poriniai <- rbind(poriniai, data.frame(
+    geriausia = geriausia,
+    lyginama = salyga,
+    f1_skirtumas = round(unname(porinis$estimate), 4),
+    skirtumo_95PI = sprintf("[%.4f; %.4f]", porinis$conf.int[1], porinis$conf.int[2]),
+    p_reiksme = porinis$p.value,
+    lat_santykis_med = round(median(lat_matrica[, geriausia] / lat_matrica[, salyga]), 2)
+  ))
+}
+poriniai$p_holm <- signif(p.adjust(poriniai$p_reiksme, method = "holm"), 3)
+poriniai$p_reiksme <- signif(poriniai$p_reiksme, 3)
+print(poriniai, row.names = FALSE)
 ```
