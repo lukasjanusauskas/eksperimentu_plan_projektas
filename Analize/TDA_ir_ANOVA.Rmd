@@ -4,6 +4,8 @@ library(sandwich)
 library(lmtest)
 ```
 
+# TDA
+
 ```{r}
 kelias <- if (dir.exists("Generavimas")) "." else ".."
 visi_duomenys <- read.csv(file.path(kelias, "Generavimas/results_scored.csv"))
@@ -32,7 +34,37 @@ duomenys$thinking <- ifelse(duomenys$thinking == "ON", 1, -1)
 duomenys$temperature <- ifelse(duomenys$temperature == 0.6, 1, -1)
 duomenys$prompt_language <- ifelse(duomenys$prompt_language == "LT", 1, -1)
 duomenys$role_header <- ifelse(duomenys$role_header == "Yes", 1, -1)
+
+duomenys$crt_field_f1 <- (duomenys$field_f1)^(1/3)
+duomenys$log_field_f1 <- log(duomenys$field_f1+1)
 ```
+
+```{r}
+c(vidurkis = mean(originalus$field_f1),
+  mediana = median(originalus$field_f1),
+  nuliu_dalis = mean(originalus$field_f1 == 0),
+  vienetu_dalis = mean(originalus$field_f1 == 1))
+```
+
+```{r, fig.width = 6, fig.height = 2.8, dpi = 300}
+options(OutDec = ",")
+hist(originalus$field_f1, breaks = 15, main = "", xlab = "F1", ylab = "Dažnis")
+options(OutDec = ".")
+```
+
+```{r}
+lapply(originalus[veiksniai], function(x) round(tapply(originalus$field_f1, x, mean), 4))
+```
+
+```{r, fig.width = 6, fig.height = 2.8, dpi = 300}
+straipsniu_vid <- tapply(originalus$field_f1, originalus$article_id, mean)
+options(OutDec = ",")
+hist(straipsniu_vid, breaks = 25, main = "", xlab = "Straipsnio F1 vidurkis", ylab = "Straipsnių skaičius")
+options(OutDec = ".")
+table(round(straipsniu_vid[tapply(originalus$field_f1, originalus$article_id, sd) == 0]))
+```
+
+# ANOVA
 
 ```{r}
 modelis_f1 <- lm(
@@ -196,4 +228,37 @@ for (salyga in lyginamos) {
 poriniai$p_holm <- signif(p.adjust(poriniai$p_reiksme, method = "holm"), 3)
 poriniai$p_reiksme <- signif(poriniai$p_reiksme, 3)
 print(poriniai, row.names = FALSE)
+```
+
+# Transformacijos
+
+```{r}
+#log
+modelis_f1_log <- lm(
+  log_field_f1 ~ article_id +
+    (few_shot + quantization + thinking + temperature + prompt_language + role_header)^2,
+  data = duomenys
+)
+liekanos_log <- residuals(modelis_f1_log)
+
+#root
+modelis_f1_crt <- lm(
+  crt_field_f1 ~ article_id +
+    (few_shot + quantization + thinking + temperature + prompt_language + role_header)^2,
+  data = duomenys
+)
+liekanos_crt <- residuals(modelis_f1_crt)
+```
+
+```{r, fig.width = 6.7, fig.height = 2.6, dpi = 300}
+options(OutDec = ",")
+par(mfrow = c(1, 3), mar = c(4, 4, 2, 1))
+qqnorm(liekanos, main = "Be transformacijos", xlab = "Teoriniai kvantiliai", ylab = "Imties kvantiliai")
+qqline(liekanos)
+qqnorm(liekanos_log, main = "log(F1 + 1)", xlab = "Teoriniai kvantiliai", ylab = "")
+qqline(liekanos_log)
+qqnorm(liekanos_crt, main = "Kubinė šaknis", xlab = "Teoriniai kvantiliai", ylab = "")
+qqline(liekanos_crt)
+par(mfrow = c(1, 1))
+options(OutDec = ".")
 ```
