@@ -229,17 +229,34 @@ print(saveikos, row.names = FALSE)
 klasterine_vcov_laikas <- vcovCL(modelis_laikas, cluster = ~article_id, type = "HC1")
 koef_testas_laikas <- coeftest(modelis_laikas, vcov = klasterine_vcov_laikas, df = laisves_laipsniai)
 
-efektas_log <- 2 * koef_testas_laikas[veiksniai, "Estimate"]
-se_log <- 2 * koef_testas_laikas[veiksniai, "Std. Error"]
+eilutes_laikas <- !(rownames(koef_testas_laikas) == "(Intercept)" | startsWith(rownames(koef_testas_laikas), "article_id"))
+efektas_log <- 2 * koef_testas_laikas[eilutes_laikas, "Estimate"]
+se_log <- 2 * koef_testas_laikas[eilutes_laikas, "Std. Error"]
 
 efektai_laikas <- data.frame(
-  veiksnys = veiksniai,
+  veiksnys = rownames(koef_testas_laikas)[eilutes_laikas],
   kartai = round(exp(efektas_log), 4),
   kartai_95PI = sprintf("[%.4f; %.4f]", exp(efektas_log - t_kritinis * se_log), exp(efektas_log + t_kritinis * se_log)),
-  p_reiksme = signif(koef_testas_laikas[veiksniai, "Pr(>|t|)"], 3),
+  p_reiksme = koef_testas_laikas[eilutes_laikas, "Pr(>|t|)"],
   row.names = NULL
 )
-print(efektai_laikas, row.names = FALSE)
+yra_saveika_laikas <- grepl(":", efektai_laikas$veiksnys, fixed = TRUE)
+```
+
+```{r}
+pagrindiniai_laikas <- efektai_laikas[!yra_saveika_laikas, ]
+pagrindiniai_laikas$p_holm <- signif(p.adjust(pagrindiniai_laikas$p_reiksme, method = "holm"), 3)
+pagrindiniai_laikas$p_reiksme <- signif(pagrindiniai_laikas$p_reiksme, 3)
+print(pagrindiniai_laikas, row.names = FALSE)
+```
+
+```{r}
+saveikos_laikas <- efektai_laikas[yra_saveika_laikas, ]
+saveikos_laikas$p_holm <- p.adjust(saveikos_laikas$p_reiksme, method = "holm")
+saveikos_laikas <- saveikos_laikas[order(saveikos_laikas$p_holm, saveikos_laikas$p_reiksme), ]
+saveikos_laikas$p_reiksme <- signif(saveikos_laikas$p_reiksme, 3)
+saveikos_laikas$p_holm <- signif(saveikos_laikas$p_holm, 3)
+print(saveikos_laikas, row.names = FALSE)
 ```
 
 ## Konfigūracijų palyginimas
