@@ -3,9 +3,16 @@ library(car)
 library(sandwich)
 library(lmtest)
 library(tidyverse)
+
+asis_kableliai <- function(puse) {
+  zymes <- axTicks(puse)
+  axis(puse, at = zymes, labels = format(zymes, decimal.mark = ",", trim = TRUE))
+}
 ```
 
-# TDA
+# Analizė
+
+## Tiriamoji duomenų analizė
 
 ```{r}
 kelias <- if (dir.exists("Generavimas")) "." else ".."
@@ -69,26 +76,35 @@ lygiu_lentele <- lygiu_lentele[order(lygiu_lentele$lokacijos, lygiu_lentele$veik
 print(subset(lygiu_lentele, dalis_0_1 > 0.5), row.names = FALSE)
 ```
 
-
 ```{r, fig.width = 6, fig.height = 2.8, dpi = 300}
-options(OutDec = ",")
-hist(originalus$field_f1, breaks = 15, main = "", xlab = "F1", ylab = "Dažnis")
-options(OutDec = ".")
+hist(originalus$field_f1, breaks = 15, main = "", xlab = "F1", ylab = "Dažnis", xaxt = "n", yaxt = "n")
+asis_kableliai(1)
+asis_kableliai(2)
 ```
 
 ```{r}
 lapply(originalus[veiksniai], function(x) round(tapply(originalus$field_f1, x, mean), 4))
 ```
 
-```{r, fig.width = 6, fig.height = 2.8, dpi = 300}
-straipsniu_vid <- tapply(originalus$field_f1, originalus$article_id, mean)
-options(OutDec = ",")
-hist(straipsniu_vid, breaks = 25, main = "", xlab = "Straipsnio F1 vidurkis", ylab = "Straipsnių skaičius")
-options(OutDec = ".")
-table(round(straipsniu_vid[tapply(originalus$field_f1, originalus$article_id, sd) == 0]))
+```{r}
+originalus$trukme_s <- originalus$latency_ms / 1000
+data.frame(
+  thinking = c("OFF", "ON"),
+  vidurkis_s = round(tapply(originalus$trukme_s, originalus$thinking, mean), 2),
+  mediana_s = round(tapply(originalus$trukme_s, originalus$thinking, median), 2),
+  min_s = round(tapply(originalus$trukme_s, originalus$thinking, min), 2),
+  max_s = round(tapply(originalus$trukme_s, originalus$thinking, max), 2),
+  row.names = NULL
+)
 ```
 
-# ANOVA
+```{r, fig.width = 6, fig.height = 2.8, dpi = 300}
+hist(log(originalus$latency_ms), breaks = 40, main = "", xlab = "log(trukmė, ms)", ylab = "Dažnis", xaxt = "n", yaxt = "n")
+asis_kableliai(1)
+asis_kableliai(2)
+```
+
+## Modelis
 
 ```{r}
 modelis_f1 <- lm(
@@ -97,34 +113,59 @@ modelis_f1 <- lm(
   data = duomenys
 )
 liekanos <- residuals(modelis_f1)
+
+modelis_laikas <- lm(
+  log(latency_ms) ~ article_id +
+    (few_shot + quantization + thinking + temperature + prompt_language + role_header)^2,
+  data = duomenys
+)
+liekanos_laikas <- residuals(modelis_laikas)
 ```
 
-```{r}
-plot(fitted(modelis_f1), liekanos)
+## Modelio diagnostika
+
+```{r, fig.width = 6, fig.height = 4.5, dpi = 300}
+par(mfrow = c(2, 2), mar = c(4, 4, 2, 1), mgp = c(2.5, 0.8, 0))
+plot(fitted(modelis_f1), liekanos, main = "F1", xlab = "Prognozuotos reikšmės", ylab = "Liekanos", xaxt = "n", yaxt = "n")
+asis_kableliai(1)
+asis_kableliai(2)
 abline(h = 0, lty = 2)
-```
-
-```{r}
-qqnorm(liekanos)
+qqnorm(liekanos, main = "F1", xlab = "Teoriniai kvantiliai", ylab = "Imties kvantiliai", xaxt = "n", yaxt = "n")
+asis_kableliai(1)
+asis_kableliai(2)
 qqline(liekanos)
+plot(fitted(modelis_laikas), liekanos_laikas, main = "log(trukmė)", xlab = "Prognozuotos reikšmės", ylab = "Liekanos", xaxt = "n", yaxt = "n")
+asis_kableliai(1)
+asis_kableliai(2)
+abline(h = 0, lty = 2)
+qqnorm(liekanos_laikas, main = "log(trukmė)", xlab = "Teoriniai kvantiliai", ylab = "Imties kvantiliai", xaxt = "n", yaxt = "n")
+asis_kableliai(1)
+asis_kableliai(2)
+qqline(liekanos_laikas)
+par(mfrow = c(1, 1))
 ```
 
 ```{r}
 levene_lentele <- data.frame()
 for (kintamasis in c(veiksniai, "article_id")) {
-  levene_testas <- leveneTest(liekanos ~ factor(duomenys[[kintamasis]]))
+  levene_f1 <- leveneTest(liekanos ~ factor(duomenys[[kintamasis]]))
+  levene_laikas <- leveneTest(liekanos_laikas ~ factor(duomenys[[kintamasis]]))
   levene_lentele <- rbind(levene_lentele, data.frame(
     kintamasis = kintamasis,
-    F_stat = round(levene_testas[1, "F value"], 2),
-    p = signif(levene_testas[1, "Pr(>F)"], 3)
+    F_f1 = round(levene_f1[1, "F value"], 2),
+    p_f1 = signif(levene_f1[1, "Pr(>F)"], 3),
+    F_laikas = round(levene_laikas[1, "F value"], 2),
+    p_laikas = signif(levene_laikas[1, "Pr(>F)"], 3)
   ))
 }
-levene_lentele$prielaida <- ifelse(levene_lentele$p < 0.05, "Pažeista", "Tenkinama")
+levene_lentele$prielaida_f1 <- ifelse(levene_lentele$p_f1 < 0.05, "Pažeista", "Tenkinama")
+levene_lentele$prielaida_laikas <- ifelse(levene_lentele$p_laikas < 0.05, "Pažeista", "Tenkinama")
 print(levene_lentele, row.names = FALSE)
 ```
 
 ```{r}
 dwtest(modelis_f1, order.by = duomenys$global_run_order)
+dwtest(modelis_laikas, order.by = duomenys$global_run_order)
 ```
 
 ```{r}
@@ -143,6 +184,8 @@ think_lentele <- data.frame(
 )
 print(think_lentele, row.names = FALSE)
 ```
+
+## Modelio įverčiai ir hipotezių tikrinimas
 
 ```{r}
 klasterine_vcov <- vcovCL(modelis_f1, cluster = ~article_id, type = "HC1")
@@ -183,11 +226,6 @@ print(saveikos, row.names = FALSE)
 ```
 
 ```{r}
-modelis_laikas <- lm(
-  log(latency_ms) ~ article_id +
-    (few_shot + quantization + thinking + temperature + prompt_language + role_header)^2,
-  data = duomenys
-)
 klasterine_vcov_laikas <- vcovCL(modelis_laikas, cluster = ~article_id, type = "HC1")
 koef_testas_laikas <- coeftest(modelis_laikas, vcov = klasterine_vcov_laikas, df = laisves_laipsniai)
 
@@ -203,6 +241,8 @@ efektai_laikas <- data.frame(
 )
 print(efektai_laikas, row.names = FALSE)
 ```
+
+## Konfigūracijų palyginimas
 
 ```{r}
 konfiguracijos <- data.frame()
@@ -254,7 +294,9 @@ poriniai$p_reiksme <- signif(poriniai$p_reiksme, 3)
 print(poriniai, row.names = FALSE)
 ```
 
-# Transformacijos
+# Priedas
+
+## Transformacijos
 
 ```{r}
 #log
@@ -275,14 +317,18 @@ liekanos_crt <- residuals(modelis_f1_crt)
 ```
 
 ```{r, fig.width = 6.7, fig.height = 2.6, dpi = 300}
-options(OutDec = ",")
 par(mfrow = c(1, 3), mar = c(4, 4, 2, 1))
-qqnorm(liekanos, main = "Be transformacijos", xlab = "Teoriniai kvantiliai", ylab = "Imties kvantiliai")
+qqnorm(liekanos, main = "Be transformacijos", xlab = "Teoriniai kvantiliai", ylab = "Imties kvantiliai", xaxt = "n", yaxt = "n")
+asis_kableliai(1)
+asis_kableliai(2)
 qqline(liekanos)
-qqnorm(liekanos_log, main = "log(F1 + 1)", xlab = "Teoriniai kvantiliai", ylab = "")
+qqnorm(liekanos_log, main = "log(F1 + 1)", xlab = "Teoriniai kvantiliai", ylab = "", xaxt = "n", yaxt = "n")
+asis_kableliai(1)
+asis_kableliai(2)
 qqline(liekanos_log)
-qqnorm(liekanos_crt, main = "Kubinė šaknis", xlab = "Teoriniai kvantiliai", ylab = "")
+qqnorm(liekanos_crt, main = "Kubinė šaknis", xlab = "Teoriniai kvantiliai", ylab = "", xaxt = "n", yaxt = "n")
+asis_kableliai(1)
+asis_kableliai(2)
 qqline(liekanos_crt)
 par(mfrow = c(1, 1))
-options(OutDec = ".")
 ```
