@@ -2,6 +2,7 @@
 library(car)
 library(sandwich)
 library(lmtest)
+library(tidyverse)
 ```
 
 # TDA
@@ -13,15 +14,13 @@ pilotas <- read.csv(file.path(kelias, "Pilotas/pilot_qwen3_4b_scored.csv"))
 be_piloto <- subset(visi_duomenys, !(article_id %in% unique(pilotas$article_id)))
 
 set.seed(2026)
-straipsniai <- unique(be_piloto[, c("article_id", "article_group")])
-locus_id <- sort(straipsniai$article_id[straipsniai$article_group == "locus"])
-kiti_id <- sort(straipsniai$article_id[straipsniai$article_group != "locus"])
-atrinkti_id <- c(sample(locus_id, 180), kiti_id)
+loci_id <- sort(unique(be_piloto$article_id[be_piloto$n_gold_loci > 0]))
+atrinkti_id <- sample(loci_id, 133)
 
 originalus <- subset(be_piloto, article_id %in% atrinkti_id)
 originalus$article_id <- factor(originalus$article_id)
 nlevels(originalus$article_id)
-table(straipsniai$article_group[straipsniai$article_id %in% atrinkti_id])
+table(originalus$n_gold_loci) / 64
 ```
 
 ```{r}
@@ -45,6 +44,31 @@ c(vidurkis = mean(originalus$field_f1),
   nuliu_dalis = mean(originalus$field_f1 == 0),
   vienetu_dalis = mean(originalus$field_f1 == 1))
 ```
+
+```{r}
+originalus$lokacijos <- ifelse(originalus$n_gold_loci >= 3, "3+", as.character(originalus$n_gold_loci))
+lokaciju_lentele <- data.frame(
+  lokacijos = sort(unique(originalus$lokacijos)),
+  straipsniai = as.vector(tapply(originalus$article_id, originalus$lokacijos, function(x) length(unique(x)))),
+  dalis_0 = round(as.vector(tapply(originalus$field_f1 == 0, originalus$lokacijos, mean)), 3),
+  dalis_1 = round(as.vector(tapply(originalus$field_f1 == 1, originalus$lokacijos, mean)), 3)
+)
+lokaciju_lentele$dalis_0_1 <- lokaciju_lentele$dalis_0 + lokaciju_lentele$dalis_1
+print(lokaciju_lentele, row.names = FALSE)
+```
+
+```{r}
+originalus$dalis_0_1 <- originalus$field_f1 %in% c(0, 1)
+originalus$lokacijos <- ifelse(originalus$n_gold_loci >= 3, "3+", as.character(originalus$n_gold_loci))
+
+lygiu_lentele <- do.call(rbind, lapply(veiksniai, function(x) {
+  a <- aggregate(originalus$dalis_0_1, by = list(lokacijos = originalus$lokacijos, lygis = originalus[[x]]), FUN = mean)
+  data.frame(lokacijos = a$lokacijos, veiksnys = x, lygis = a$lygis, dalis_0_1 = round(a$x, 3))
+}))
+lygiu_lentele <- lygiu_lentele[order(lygiu_lentele$lokacijos, lygiu_lentele$veiksnys), ]
+print(subset(lygiu_lentele, dalis_0_1 > 0.5), row.names = FALSE)
+```
+
 
 ```{r, fig.width = 6, fig.height = 2.8, dpi = 300}
 options(OutDec = ",")
