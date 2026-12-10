@@ -86,6 +86,32 @@ asis_kableliai(2)
 lapply(originalus[veiksniai], function(x) round(tapply(originalus$field_f1, x, mean), 4))
 ```
 
+
+```{r}
+df <- originalus[,c(veiksniai,'field_f1')]
+f  <- c(prompt_language = "Užklausos kalba", few_shot = "Pavyzdžių sk.", role_header = "Rolės antraštė",
+        quantization = "Kvantavimas", thinking = "Mąstymo režimas", temperature = "Temperatūra")
+df[names(f)] <- lapply(df[names(f)], factor)
+dir.create("pair_mean_plots", showWarnings = FALSE)
+pd <- position_dodge(0.2)
+
+for (p in combn(names(f), 2, simplify = FALSE)) {
+  d <- transform(df, panel = paste(f[p[1]], "×", f[p[2]]))
+  g <- ggplot(d, aes(.data[[p[1]]], field_f1, colour = .data[[p[2]]], group = .data[[p[2]]])) +
+    geom_hline(yintercept = mean(df$field_f1), linetype = "dashed", colour = "grey40") +
+    stat_summary(fun = mean, geom = "line", linewidth = 0.8, position = pd) +
+    stat_summary(fun.data = mean_se, fun.args = list(mult = 1.96), geom = "errorbar", width = 0.15, position = pd) +
+    stat_summary(fun = mean, geom = "point", size = 2.5, position = pd) +
+    facet_wrap(~ panel) +
+    scale_colour_manual(values = c("#4A72A8", "#D9822B")) +
+    labs(x = NULL, y = expression("Vidutinis " * F[1] * " (95 % PI)"), colour = unname(f[p[2]])) +
+    theme_bw(base_size = 11) +
+    theme(strip.background = element_rect(fill = "grey92"), strip.text = element_text(face = "bold"),
+          panel.grid.minor = element_blank(), legend.position = "bottom")
+  ggsave(file.path("pair_mean_plots", paste0(p[1], "_x_", p[2], ".pdf")), g, width = 5, height = 4, device = cairo_pdf)
+}
+```
+
 ```{r}
 originalus$trukme_s <- originalus$latency_ms / 1000
 data.frame(
