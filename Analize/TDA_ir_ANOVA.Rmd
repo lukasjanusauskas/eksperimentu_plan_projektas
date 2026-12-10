@@ -221,7 +221,23 @@ print(think_lentele, row.names = FALSE)
 ## Modelio įverčiai ir hipotezių tikrinimas
 
 ```{r}
-koef_f1 <- coef(summary(modelis_f1))          # Estimate, Std. Error, df, t value, Pr(>|t|)
+vc_f1 <- as.data.frame(VarCorr(modelis_f1))
+vc_laikas <- as.data.frame(VarCorr(modelis_laikas))
+
+dispersijos <- data.frame(
+  modelis = c("F1", "log(trukmė)"),
+  sigma2_b = round(c(vc_f1$vcov[1], vc_laikas$vcov[1]), 4),
+  sigma_b = round(c(vc_f1$sdcor[1], vc_laikas$sdcor[1]), 4),
+  sigma2 = round(c(vc_f1$vcov[2], vc_laikas$vcov[2]), 4),
+  sigma = round(c(vc_f1$sdcor[2], vc_laikas$sdcor[2]), 4),
+  ICC = round(c(vc_f1$vcov[1] / sum(vc_f1$vcov), vc_laikas$vcov[1] / sum(vc_laikas$vcov)), 3)
+)
+print(dispersijos, row.names = FALSE)
+```
+
+```{r}
+koef_f1 <- coef(summary(modelis_f1)) # Estimate, Std. Error, df, t value, Pr(>|t|)
+
 veiksniu_eilutes <- rownames(koef_f1) != "(Intercept)"
 
 efektas_E <- 2 * koef_f1[veiksniu_eilutes, "Estimate"]
@@ -347,17 +363,17 @@ print(poriniai, row.names = FALSE)
 
 ```{r}
 #log
-modelis_f1_log <- lm(
-  log_field_f1 ~ article_id +
-    (few_shot + quantization + thinking + temperature + prompt_language + role_header)^2,
+modelis_f1_log <- lmer(
+  log_field_f1 ~ (few_shot + quantization + thinking + temperature + prompt_language + role_header)^2 +
+    (1 | article_id),
   data = duomenys
 )
 liekanos_log <- residuals(modelis_f1_log)
 
 #root
-modelis_f1_crt <- lm(
-  crt_field_f1 ~ article_id +
-    (few_shot + quantization + thinking + temperature + prompt_language + role_header)^2,
+modelis_f1_crt <- lmer(
+  crt_field_f1 ~ (few_shot + quantization + thinking + temperature + prompt_language + role_header)^2 +
+    (1 | article_id),
   data = duomenys
 )
 liekanos_crt <- residuals(modelis_f1_crt)
