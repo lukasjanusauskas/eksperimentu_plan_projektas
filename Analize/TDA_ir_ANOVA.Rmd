@@ -133,18 +133,24 @@ asis_kableliai(2)
 ## Modelis
 
 ```{r}
-modelis_f1 <- lm(
-  field_f1 ~ article_id +
-    (few_shot + quantization + thinking + temperature + prompt_language + role_header)^2,
+library(lmerTest)   # loads lme4 and adds p-values (Satterthwaite df)
+
+duomenys$article_id <- factor(duomenys$article_id)
+
+modelis_f1 <- lmer(
+  field_f1 ~ (few_shot + quantization + thinking + temperature + prompt_language + role_header)^2 +
+    (1 | article_id),
   data = duomenys
 )
+
 liekanos <- residuals(modelis_f1)
 
-modelis_laikas <- lm(
-  log(latency_ms) ~ article_id +
-    (few_shot + quantization + thinking + temperature + prompt_language + role_header)^2,
+modelis_laikas <- lmer(
+  log(latency_ms) ~ (few_shot + quantization + thinking + temperature + prompt_language + role_header)^2 +
+    (1 | article_id),
   data = duomenys
 )
+
 liekanos_laikas <- residuals(modelis_laikas)
 ```
 
@@ -190,8 +196,9 @@ print(levene_lentele, row.names = FALSE)
 ```
 
 ```{r}
-dwtest(modelis_f1, order.by = duomenys$global_run_order)
-dwtest(modelis_laikas, order.by = duomenys$global_run_order)
+tvarka <- order(duomenys$global_run_order)
+dwtest(liekanos[tvarka] ~ 1)
+dwtest(liekanos_laikas[tvarka] ~ 1)
 ```
 
 ```{r}
@@ -214,23 +221,19 @@ print(think_lentele, row.names = FALSE)
 ## Modelio įverčiai ir hipotezių tikrinimas
 
 ```{r}
-klasterine_vcov <- vcovCL(modelis_f1, cluster = ~article_id, type = "HC1")
-laisves_laipsniai <- nlevels(duomenys$article_id) - 1
-koef_testas <- coeftest(modelis_f1, vcov = klasterine_vcov, df = laisves_laipsniai)
-t_kritinis <- qt(0.975, df = laisves_laipsniai)
+koef_f1 <- coef(summary(modelis_f1))          # Estimate, Std. Error, df, t value, Pr(>|t|)
+veiksniu_eilutes <- rownames(koef_f1) != "(Intercept)"
 
-eiluciu_pavadinimai <- rownames(koef_testas)
-veiksniu_eilutes <- !(eiluciu_pavadinimai == "(Intercept)" | startsWith(eiluciu_pavadinimai, "article_id"))
-
-efektas_E <- 2 * koef_testas[veiksniu_eilutes, "Estimate"]
-se_cl <- 2 * koef_testas[veiksniu_eilutes, "Std. Error"]
+efektas_E <- 2 * koef_f1[veiksniu_eilutes, "Estimate"]
+se_E      <- 2 * koef_f1[veiksniu_eilutes, "Std. Error"]
+t_kritinis <- qt(0.975, df = koef_f1[veiksniu_eilutes, "df"])
 
 efektai_f1 <- data.frame(
-  veiksnys = eiluciu_pavadinimai[veiksniu_eilutes],
+  veiksnys   = rownames(koef_f1)[veiksniu_eilutes],
   efektas_f1 = round(efektas_E, 4),
-  E_95PI = sprintf("[%.4f; %.4f]", efektas_E - t_kritinis * se_cl, efektas_E + t_kritinis * se_cl),
-  p_reiksme = koef_testas[veiksniu_eilutes, "Pr(>|t|)"],
-  row.names = NULL
+  E_95PI     = sprintf("[%.4f; %.4f]", efektas_E - t_kritinis * se_E, efektas_E + t_kritinis * se_E),
+  p_reiksme  = koef_f1[veiksniu_eilutes, "Pr(>|t|)"],
+  row.names  = NULL
 )
 yra_saveika <- grepl(":", efektai_f1$veiksnys, fixed = TRUE)
 ```
@@ -252,19 +255,20 @@ print(saveikos, row.names = FALSE)
 ```
 
 ```{r}
-klasterine_vcov_laikas <- vcovCL(modelis_laikas, cluster = ~article_id, type = "HC1")
-koef_testas_laikas <- coeftest(modelis_laikas, vcov = klasterine_vcov_laikas, df = laisves_laipsniai)
+koef_laikas <- coef(summary(modelis_laikas))
+eilutes_laikas <- rownames(koef_laikas) != "(Intercept)"
 
-eilutes_laikas <- !(rownames(koef_testas_laikas) == "(Intercept)" | startsWith(rownames(koef_testas_laikas), "article_id"))
-efektas_log <- 2 * koef_testas_laikas[eilutes_laikas, "Estimate"]
-se_log <- 2 * koef_testas_laikas[eilutes_laikas, "Std. Error"]
+efektas_log <- 2 * koef_laikas[eilutes_laikas, "Estimate"]
+se_log      <- 2 * koef_laikas[eilutes_laikas, "Std. Error"]
+t_kritinis_laikas <- qt(0.975, df = koef_laikas[eilutes_laikas, "df"])
 
 efektai_laikas <- data.frame(
-  veiksnys = rownames(koef_testas_laikas)[eilutes_laikas],
-  kartai = round(exp(efektas_log), 4),
-  kartai_95PI = sprintf("[%.4f; %.4f]", exp(efektas_log - t_kritinis * se_log), exp(efektas_log + t_kritinis * se_log)),
-  p_reiksme = koef_testas_laikas[eilutes_laikas, "Pr(>|t|)"],
-  row.names = NULL
+  veiksnys    = rownames(koef_laikas)[eilutes_laikas],
+  kartai      = round(exp(efektas_log), 4),
+  kartai_95PI = sprintf("[%.4f; %.4f]", exp(efektas_log - t_kritinis_laikas * se_log),
+                                         exp(efektas_log + t_kritinis_laikas * se_log)),
+  p_reiksme   = koef_laikas[eilutes_laikas, "Pr(>|t|)"],
+  row.names   = NULL
 )
 yra_saveika_laikas <- grepl(":", efektai_laikas$veiksnys, fixed = TRUE)
 ```
