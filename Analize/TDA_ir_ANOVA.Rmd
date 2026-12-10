@@ -134,6 +134,7 @@ asis_kableliai(2)
 
 ```{r}
 library(lmerTest)   # loads lme4 and adds p-values (Satterthwaite df)
+library(clubSandwich) # CR2 cluster-robust standard errors for lmer
 
 duomenys$article_id <- factor(duomenys$article_id)
 
@@ -236,19 +237,18 @@ print(dispersijos, row.names = FALSE)
 ```
 
 ```{r}
-koef_f1 <- coef(summary(modelis_f1)) # Estimate, Std. Error, df, t value, Pr(>|t|)
-
+koef_f1 <- coef_test(modelis_f1, vcov = "CR2", test = "Satterthwaite")
 veiksniu_eilutes <- rownames(koef_f1) != "(Intercept)"
 
-efektas_E <- 2 * koef_f1[veiksniu_eilutes, "Estimate"]
-se_E      <- 2 * koef_f1[veiksniu_eilutes, "Std. Error"]
-t_kritinis <- qt(0.975, df = koef_f1[veiksniu_eilutes, "df"])
+efektas_E <- 2 * koef_f1[veiksniu_eilutes, "beta"]
+se_E <- 2 * koef_f1[veiksniu_eilutes, "SE"]
+t_kritinis <- qt(0.975, df = koef_f1[veiksniu_eilutes, "df_Satt"])
 
 efektai_f1 <- data.frame(
   veiksnys   = rownames(koef_f1)[veiksniu_eilutes],
   efektas_f1 = round(efektas_E, 4),
   E_95PI     = sprintf("[%.4f; %.4f]", efektas_E - t_kritinis * se_E, efektas_E + t_kritinis * se_E),
-  p_reiksme  = koef_f1[veiksniu_eilutes, "Pr(>|t|)"],
+  p_reiksme  = koef_f1[veiksniu_eilutes, "p_Satt"],
   row.names  = NULL
 )
 yra_saveika <- grepl(":", efektai_f1$veiksnys, fixed = TRUE)
@@ -271,19 +271,19 @@ print(saveikos, row.names = FALSE)
 ```
 
 ```{r}
-koef_laikas <- coef(summary(modelis_laikas))
+koef_laikas <- coef_test(modelis_laikas, vcov = "CR2", test = "Satterthwaite")
 eilutes_laikas <- rownames(koef_laikas) != "(Intercept)"
 
-efektas_log <- 2 * koef_laikas[eilutes_laikas, "Estimate"]
-se_log      <- 2 * koef_laikas[eilutes_laikas, "Std. Error"]
-t_kritinis_laikas <- qt(0.975, df = koef_laikas[eilutes_laikas, "df"])
+efektas_log <- 2 * koef_laikas[eilutes_laikas, "beta"]
+se_log <- 2 * koef_laikas[eilutes_laikas, "SE"]
+t_kritinis_laikas <- qt(0.975, df = koef_laikas[eilutes_laikas, "df_Satt"])
 
 efektai_laikas <- data.frame(
   veiksnys    = rownames(koef_laikas)[eilutes_laikas],
   kartai      = round(exp(efektas_log), 4),
   kartai_95PI = sprintf("[%.4f; %.4f]", exp(efektas_log - t_kritinis_laikas * se_log),
                                          exp(efektas_log + t_kritinis_laikas * se_log)),
-  p_reiksme   = koef_laikas[eilutes_laikas, "Pr(>|t|)"],
+  p_reiksme = koef_laikas[eilutes_laikas, "p_Satt"],
   row.names   = NULL
 )
 yra_saveika_laikas <- grepl(":", efektai_laikas$veiksnys, fixed = TRUE)
